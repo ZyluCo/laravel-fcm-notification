@@ -53,7 +53,11 @@ class FcmChannelTest extends TestCase
         return new ClientException(
             '404 UNREGISTERED',
             new Request('POST', 'https://fcm.googleapis.com'),
-            new Response(404, [], '{"error":{"status":"NOT_FOUND"}}')
+            new Response(404, [], json_encode(['error' => [
+                'code'    => 404,
+                'status'  => 'NOT_FOUND',
+                'details' => [['@type' => 'type.googleapis.com/google.firebase.fcm.v1.FcmError', 'errorCode' => 'UNREGISTERED']],
+            ]]))
         );
     }
 
@@ -116,6 +120,42 @@ class FcmChannelTest extends TestCase
         $this->assertArrayHasKey('error', $result[0]);
         $this->assertStringContainsString('UNREGISTERED', $result[0]['error']);
         $this->assertSame('projects/test-project/messages/live', $result[1]['name']);
+    }
+
+    public function test_a_failed_send_names_the_token_the_status_and_the_fcm_error_code(): void
+    {
+        $this->mock->append($this->ok('live'), $this->unregistered());
+
+        $result = $this->channel->send(new Notifiable(['live-token', 'dead-token']), new TestNotification());
+
+        $this->assertArrayNotHasKey('token', $result[0]);
+        $this->assertSame('dead-token', $result[1]['token']);
+        $this->assertSame(404, $result[1]['status']);
+        $this->assertSame('UNREGISTERED', $result[1]['error_code']);
+    }
+
+    public function test_a_failed_send_without_an_fcm_error_detail_falls_back_to_the_error_status(): void
+    {
+        $this->mock->append(new ClientException(
+            '429',
+            new Request('POST', 'https://fcm.googleapis.com'),
+            new Response(429, [], '{"error":{"status":"RESOURCE_EXHAUSTED"}}')
+        ));
+
+        $result = $this->channel->send(new Notifiable(['token-a']), new TestNotification());
+
+        $this->assertSame('RESOURCE_EXHAUSTED', $result[0]['error_code']);
+    }
+
+    public function test_a_failed_send_without_a_response_has_no_status_or_error_code(): void
+    {
+        $this->mock->append(new \GuzzleHttp\Exception\ConnectException('timed out', new Request('POST', 'https://fcm.googleapis.com')));
+
+        $result = $this->channel->send(new Notifiable(['token-a']), new TestNotification());
+
+        $this->assertSame('token-a', $result[0]['token']);
+        $this->assertNull($result[0]['status']);
+        $this->assertNull($result[0]['error_code']);
     }
 
     public function test_a_failing_last_token_still_returns_earlier_results(): void
