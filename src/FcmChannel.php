@@ -3,6 +3,7 @@
 namespace Benwilkins\FCM;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\RequestException;
 use Illuminate\Notifications\Notification;
 use Benwilkins\FCM\TokenManager;
 
@@ -90,6 +91,10 @@ class FcmChannel
     /**
      * Send one formatted message to the FCM v1 endpoint.
      *
+     * A failed send returns `error` (the exception message, as before) plus the
+     * `token` it was sent to, the HTTP `status` and the FCM `error_code` (for
+     * example UNREGISTERED), so callers can tell which token to drop.
+     *
      * @param string $apiUrl
      * @param string $accessToken
      * @param FcmMessage $message
@@ -108,7 +113,38 @@ class FcmChannel
 
             return json_decode($response->getBody(), true);
         } catch (\Exception $e) {
-            return ['error' => $e->getMessage()];
+            $response = $e instanceof RequestException ? $e->getResponse() : null;
+
+            return [
+                'error'      => $e->getMessage(),
+                'token'      => is_string($message->getTo()) ? $message->getTo() : null,
+                'status'     => $response ? $response->getStatusCode() : null,
+                'error_code' => $response ? $this->errorCode((string) $response->getBody()) : null,
+            ];
         }
+    }
+
+    /**
+     * The FCM error code of a v1 error body: the `errorCode` of the FcmError
+     * detail (UNREGISTERED, INVALID_ARGUMENT, ...), else the general `status`.
+     *
+     * @param string $body
+     * @return string|null
+     */
+    private function errorCode(string $body)
+    {
+        $error = json_decode($body, true)['error'] ?? null;
+
+        if (! is_array($error)) {
+            return null;
+        }
+
+        foreach ($error['details'] ?? [] as $detail) {
+            if (is_array($detail) && isset($detail['errorCode']) && is_string($detail['errorCode'])) {
+                return $detail['errorCode'];
+            }
+        }
+
+        return isset($error['status']) && is_string($error['status']) ? $error['status'] : null;
     }
 }

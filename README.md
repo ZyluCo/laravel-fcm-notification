@@ -169,19 +169,26 @@ public function toFcm($notifiable)
 
 To process any laravel notification channel response check [Laravel Notification Events](https://laravel.com/docs/6.0/notifications#notification-events)
 
-This channel return a json array response: 
+The channel sends one FCM v1 request per device token and returns a list with one entry per token, in send order.
+
+A successful send is the decoded v1 response:
 ```json
- {
-    "multicast_id": "number",
-    "success": "number",
-    "failure": "number",
-    "canonical_ids": "number",
-    "results": "array"
- }
+{ "name": "projects/<project>/messages/<id>" }
 ```
 
-Check [FCM Legacy HTTP Server Protocol](https://firebase.google.com/docs/cloud-messaging/http-server-ref#interpret-downstream) 
-for response interpreting documentation.
+A failed send names the token and the reason:
+```json
+{
+    "error": "Client error: `POST ...` resulted in a `404 Not Found` response ...",
+    "token": "<the device token>",
+    "status": 404,
+    "error_code": "UNREGISTERED"
+}
+```
+
+`status` and `error_code` are null when FCM gave no response (a timeout, for example). `error_code` is the
+[FcmError code](https://firebase.google.com/docs/reference/fcm/rest/v1/ErrorCode) when FCM sends one, else the
+error's general status. Drop a token that comes back `UNREGISTERED`: the app was uninstalled or the token expired.
 
 ## License
 
